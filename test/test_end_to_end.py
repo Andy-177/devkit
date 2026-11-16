@@ -84,13 +84,14 @@ class TestRepoRecipes(unittest.TestCase):
         self.assertIn("world", proc.stdout)   # call 传入的 global 参数
         self.assertIn("全部完成", proc.stderr)
 
-    def test_dry_run_creates_nothing_in_cwd(self):
+    def test_dry_run_creates_no_files_in_workdir(self):
+        """dry-run 只允许建空的配方工作目录，不落地任何文件。"""
         self._require(REPO_RECIPE)
         with tempfile.TemporaryDirectory() as td:
-            before = set(Path(td).iterdir())
-            run_cli("build", str(REPO_RECIPE), "--dry-run", "-w", td, cwd=ROOT)
-            after = set(Path(td).iterdir())
-        self.assertEqual(before, after)
+            proc = run_cli("build", str(REPO_RECIPE), "--dry-run", "-w", td, cwd=ROOT)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            files = [p for p in Path(td).rglob("*") if not p.is_dir()]
+        self.assertEqual(files, [])
 
 
 class TestRecipeSuitesOnDisk(unittest.TestCase):

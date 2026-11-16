@@ -103,7 +103,7 @@ def _add_recipe_arguments(parser: argparse.ArgumentParser, *, with_job: bool) ->
         "-w",
         "--workdir",
         default=str(DEFAULT_WORKDIR),
-        help=f"工作区目录，run 指令在这里执行，下载/解压也落到这里，克隆落在其 workspace 子目录 (默认: {DEFAULT_WORKDIR})",
+        help=f"工作区根目录；每个配方在 <根目录>/<配方名> 子目录里执行、下载、解压 (默认: {DEFAULT_WORKDIR})",
     )
     parser.add_argument("-s", "--system", default=None, help="覆盖自动检测的系统标识")
     if with_job:

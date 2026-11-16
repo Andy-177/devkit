@@ -21,7 +21,8 @@ class CliTestCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = Path(self._td.name)
         self.addCleanup(self._td.cleanup)
-        self.workdir = self.tmp / "work"
+        self.root = self.tmp / "work"
+        self.workdir = self.root / "recipe"
 
     def run_cli(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -30,7 +31,7 @@ class CliTestCase(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def base_argv(self, recipe: Path) -> list[str]:
-        return ["build", str(recipe), "-w", str(self.workdir)]
+        return ["build", str(recipe), "-w", str(self.root)]
 
 
 class TestParser(CliTestCase):
@@ -101,14 +102,14 @@ class TestRunCommand(CliTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"run": [echo_write("x.txt")]}},
         )
-        code, _, _ = self.run_cli([str(path), "-w", str(self.workdir)])
+        code, _, _ = self.run_cli([str(path), "-w", str(self.root)])
         self.assertEqual(code, 0)
 
     def test_run_alias_executes_recipe(self):
         path = simple_recipe(self.tmp, steps={
             "s": {"run": [echo_write("ok.txt", "fine")]}},
         )
-        code, _, _ = self.run_cli(["run", str(path), "-w", str(self.workdir)])
+        code, _, _ = self.run_cli(["run", str(path), "-w", str(self.root)])
         self.assertEqual(code, 0)
         self.assertEqual((self.workdir / "ok.txt").read_text(
             encoding="utf-8", errors="replace").strip(), "fine")
@@ -118,7 +119,7 @@ class TestRunCommand(CliTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"run": [echo_write("x.txt")]}},
         )
-        code, _, _ = self.run_cli(["run", str(path), "-w", str(self.workdir), "--dry-run"])
+        code, _, _ = self.run_cli(["run", str(path), "-w", str(self.root), "--dry-run"])
         self.assertEqual(code, 0)
 
     def test_successful_run_returns_0(self):

@@ -2,11 +2,12 @@
 
 表达式可以在任意字符串里出现，运行时由 :func:`substitute_in_value` 递归替换。
 整串只含一个表达式时返回表达式结果的原始类型，否则把各段结果 ``str()`` 后拼接。
-表达式的命名空间包含完整 builtins（可以 ``import``），另有两个内置函数:
+表达式的命名空间包含完整 builtins（可以 ``import``），另有以下内置函数:
 
 * ``get_recipe_path()``: 当前配方的目录路径（绝对路径，不含文件名）；
 * ``get_recipe_name()``: 当前配方的文件名；
-* ``get_workdir_path()``: 当前工作区目录路径（绝对路径，含目录名）；
+* ``get_workdir_path()``: 当前配方自己的工作目录路径（绝对路径，含目录名，
+  如 ``.devkit/build``）；
 * ``get_system_info()``: 当前系统标识（如 ``win_amd64`` / ``linux_x86_64``）。
 
 求值失败会抛出 :class:`~devkit.errors.ExpressionError`（带完整 Python 报错信息），

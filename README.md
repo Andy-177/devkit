@@ -24,7 +24,7 @@ devkit run recipe.json                  # build 的别名，完全等价
 devkit develop recipe.json              # 执行非 jobs 部分后进入交互终端
 devkit devlop recipe.json               # develop 的别名（旧拼写，兼容保留）
 devkit shell recipe.json                # develop 的别名，但不显示日志
-devkit build bon/recipe.json -w build   # 指定工作区
+devkit build bon/recipe.json -w build   # 指定工作区根目录
 devkit build recipe.json -j build-windows --dry-run
 devkit recipe.json                      # 省略 build 也行
 devkit system                           # 打印当前系统标识（如 win_amd64）
@@ -76,11 +76,17 @@ venv\Scripts\pyinstaller.exe -D -c -n devkit -y --clean -p . --copy-metadata lit
 
 | 参数 | 说明 | 默认 |
 |---|---|---|
-| `-w, --workdir` | 工作区，run 指令在这里执行，下载/解压也落到这里，克隆落在其 `workspace` 子目录 | `.devkit` |
+| `-w, --workdir` | 工作区根目录；每个配方在 `<根目录>/<配方名>` 子目录里执行、下载、解压，克隆落在该子目录的 `workspace` 下 | `.devkit` |
 | `-s, --system` | 覆盖自动检测的系统标识 | 自动检测 |
 | `-j, --job` | 只执行指定名称的工作流，可重复 | 全部 |
 | `--dry-run` | 只打印要做的事，不克隆/不下载/不执行 | 关 |
 | `-v, --verbose` | 输出 DEBUG 日志 | 关 |
+
+每个配方都有**自己独立的工作目录**：`<workdir>/<配方相对顶层配方目录的路径>`。
+例如顶层 `build.json` 在 `.devkit/build`，它 `call` 的 `sub/child.json` 在
+`.devkit/sub/child`；`recipe.json` 则在 `.devkit/recipe`。这样父子配方不会互相
+覆盖文件。`run`、`download`/`unzip`/`unpack`、`exec`/`eval` 的当前目录、
+`get_workdir_path()` 都指向该目录。
 
 ### 退出码
 
@@ -175,10 +181,10 @@ venv\Scripts\pyinstaller.exe -D -c -n devkit -y --clean -p . --copy-metadata lit
     * `pull` 的 `extract` 缺省为 `true`：把压缩包里的内容直接铺到目标目录；显式写 `extract: false` 时改为先套同名子目录；
     * `extract: true` 时都直接铺到目标目录；
   * `fetch` 的行为与 `download` 完全一致（纯下载，只有 `url` 和 `system`，没有 `extract`），但下载的文件放在**配方所在目录**；
-  * `download` 是纯下载，只有 `url` 和 `system`，没有 `extract`；下载文件统一落在工作区目录（`--workdir`，默认 `.devkit`）；
+  * `download` 是纯下载，只有 `url` 和 `system`，没有 `extract`；下载文件统一落在**该配方自己的工作目录**（`<workdir>/<配方名>`）；
   * `pull` 的行为与 `unpack` 完全一致（下载并解压），但 `.dkcache` 缓存与解压结果都放在**配方所在目录**，且 `extract` 默认值为 `true`；
-  * `unzip` 的本地 zip 按 "配方目录 -> 克隆的 workspace -> 工作区" 顺序查找；`unpack`
-    先把 zip 下载到 `<工作区>/.dkcache` 缓存，再解压释放到工作区目录；
+  * `unzip` 的本地 zip 按 "配方目录 -> 克隆的 workspace -> 配方工作目录" 顺序查找；`unpack`
+    先把 zip 下载到 `<配方工作目录>/.dkcache` 缓存，再解压释放到配方工作目录；
   * `pull` 先把 zip 下载到 `<配方目录>/.dkcache` 缓存，再解压释放到配方目录；
   * 解压均含 zip-slip 防护。
 
@@ -219,7 +225,8 @@ venv\Scripts\pyinstaller.exe -D -c -n devkit -y --clean -p . --copy-metadata lit
 ### develop / shell 交互终端
 
 `devkit develop recipe.json` 先执行配方的非 `jobs` 部分（`clone`/`fetch`/`download`/
-`unzip`/`unpack`/`pull`），然后进入交互终端。终端默认工作目录是 `--workdir`；命令通过与
+`unzip`/`unpack`/`pull`），然后进入交互终端。终端默认工作目录是该配方自己的工作目录
+`<workdir>/<配方名>`；命令通过与
 `run` 相同的执行路径运行，因此继承配方级 `env`/`area`，但不会继承作业级、步骤级
 环境。`cd`/`chdir`、`exit`/`quit`/`logout` 是终端内建命令。
 
@@ -268,8 +275,8 @@ develop 用户名@PC名 完整所在路径 $
   转成字符串后拼接；
 * 命名空间包含完整 builtins（可以 `import`），以及 `get_recipe_path()`（当前配方
   所在目录的绝对路径，不含文件名）、`get_recipe_name()`（当前配方文件名）、
-  `get_workdir_path()`（工作区目录的绝对路径，含目录名）、`get_workdir_name()`（工作区
-  目录名）与 `get_system_info()`（当前系统标识）；
+  `get_workdir_path()`（当前配方自己的工作目录绝对路径，如 `.devkit/build`）、`get_workdir_name()`（该工作区
+  目录名，如 `build`）与 `get_system_info()`（当前系统标识）；
 * 支持嵌套花括号（如 `{'a': {'b': 1}}`），引号内的花括号不参与配对；
 * 求值失败会打印完整 Python 报错并**强制终止整个工作流**，不受任何 `errskip` 影响。
 
@@ -342,8 +349,8 @@ develop 用户名@PC名 完整所在路径 $
 * `next`：`null` 结束本作业；作业名切换到该作业
 * `linkup`：与被指步骤并发执行；组内失败按发起方的 errskip 处理
 * `call`：`{相对本配方文件的路径: {参数名: 值}}`；路径可以是文件或目录（目录按
-  `recipe.json` 查找）；被调配方有 clone 时在工作区下以配方名开子目录，否则共用父工作区；
-  循环调用会报错。子配方用 `{"global": "参数名"}` 引用参数
+  `recipe.json` 查找）；每个配方都有自己的工作目录（按相对顶层配方目录的路径命名），
+  克隆落在其 `workspace` 子目录；循环调用会报错。子配方用 `{"global": "参数名"}` 引用参数
 * `exec` / `eval`：步骤里的 Python 脚本 / 表达式，在 `run` 和 `call` 之后执行；
   详见下面的 exec / eval 小节
 
@@ -385,7 +392,7 @@ run（shell 命令）-> call（子配方）-> exec（Python 脚本）-> eval（P
 * 每个表达式都是一次**独立的** `eval()` 调用，表达式之间、表达式与脚本之间都不共享命名空间；
 * 每次 `exec`/`eval` 的命名空间都包含完整 builtins，以及表达式系统的 `get_recipe_path()` /
   `get_recipe_name()` / `get_workdir_path()` / `get_workdir_name()` / `get_system_info()`；
-* 执行时当前目录会临时切到该步骤的工作区，脚本里的相对路径按工作区解析；
+* 执行时当前目录会临时切到该步骤所在配方的工作目录，脚本里的相对路径按工作区解析；
 * `exec`/`eval` 抛异常时，按该步骤的 `errskip` / `trigger` / `forward` 处理，错误信息里带完整 traceback；
 * `--dry-run` 只打印日志，不执行 `exec`/`eval`。
 

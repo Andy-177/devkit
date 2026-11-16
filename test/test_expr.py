@@ -258,15 +258,16 @@ class ExpressionRunnerTestCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = Path(self._td.name)
         self.addCleanup(self._td.cleanup)
-        self.workdir = self.tmp / "work"
+        self.root = self.tmp / "work"
+        self.workdir = self.root / "recipe"
 
     def run_raw(self, raw: dict, **kwargs):
         path = write_recipe(self.tmp, raw)
-        return run_recipe(path, self.workdir, **kwargs)
+        return run_recipe(path, self.root, **kwargs)
 
     def make_raw(self, raw: dict):
         path = write_recipe(self.tmp, raw)
-        return make_runner(self.workdir), path
+        return make_runner(self.root), path
 
     def dump_env(self, name: str, var: str) -> list[str]:
         code = f"import os;open('{name}','w').write(os.environ.get('{var}',''))"
@@ -833,7 +834,9 @@ class TestCallExpression(ExpressionRunnerTestCase):
                 },
             }
         )
-        self.assertEqual(self.read("out.txt"), "hello")
+        self.assertEqual(
+            _common.read(self.root / "sub" / "recipe" / "out.txt"), "hello"
+        )
 
     def test_subrecipe_get_recipe_path_points_to_itself(self):
         sub_dir = self.tmp / "sub"
@@ -851,7 +854,10 @@ class TestCallExpression(ExpressionRunnerTestCase):
                 "jobs": {"main": {"steps": {"s": {"call": {"sub/recipe.json": {}}}}}},
             }
         )
-        self.assertEqual(self.read("sub.txt"), str(sub_path.parent.resolve()))
+        self.assertEqual(
+            _common.read(self.root / "sub" / "recipe" / "sub.txt"),
+            str(sub_path.parent.resolve()),
+        )
 
 
 class TestSubrecipeEnvAndConcurrency(ExpressionRunnerTestCase):
@@ -883,8 +889,11 @@ class TestSubrecipeEnvAndConcurrency(ExpressionRunnerTestCase):
                 },
             },
         )
-        run_recipe(parent_path, self.workdir)
-        self.assertEqual(self.read("sub.txt"), f"parent:{parent_path.parent.resolve()}")
+        run_recipe(parent_path, self.root)
+        self.assertEqual(
+            _common.read(self.root / "sub" / "recipe" / "sub.txt"),
+            f"parent:{parent_path.parent.resolve()}",
+        )
 
     def test_top_level_area_blocks_inherited_env_with_expressions(self):
         sub_dir = self.tmp / "sub"
@@ -912,8 +921,8 @@ class TestSubrecipeEnvAndConcurrency(ExpressionRunnerTestCase):
                 },
             },
         )
-        run_recipe(parent_path, self.workdir)
-        self.assertEqual(self.read("sub.txt"), "")
+        run_recipe(parent_path, self.root)
+        self.assertEqual(_common.read(self.root / "sub" / "recipe" / "sub.txt"), "")
 
     def test_concurrent_subrecipes_keep_their_own_recipe_context(self):
         def make_sub(name: str) -> Path:
@@ -946,9 +955,15 @@ class TestSubrecipeEnvAndConcurrency(ExpressionRunnerTestCase):
                 }
             },
         )
-        run_recipe(parent_path, self.workdir)
-        self.assertEqual(self.read("suba.txt"), str(sub_a.parent.resolve()))
-        self.assertEqual(self.read("subb.txt"), str(sub_b.parent.resolve()))
+        run_recipe(parent_path, self.root)
+        self.assertEqual(
+            _common.read(self.root / "suba" / "recipe" / "suba.txt"),
+            str(sub_a.parent.resolve()),
+        )
+        self.assertEqual(
+            _common.read(self.root / "subb" / "recipe" / "subb.txt"),
+            str(sub_b.parent.resolve()),
+        )
 
 
 class TestExpressionFailuresAreFatal(ExpressionRunnerTestCase):

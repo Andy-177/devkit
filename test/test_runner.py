@@ -34,11 +34,12 @@ class RunnerTestCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = Path(self._td.name)
         self.addCleanup(self._td.cleanup)
-        self.workdir = self.tmp / "work"
+        self.root = self.tmp / "work"
+        self.workdir = self.root / "recipe"
 
     def run_raw(self, raw: dict, **kwargs) -> RecipeRunner:
         path = write_recipe(self.tmp, raw)
-        return run_recipe(path, self.workdir, **kwargs)
+        return run_recipe(path, self.root, **kwargs)
 
     def dump_env(self, name: str, var: str) -> list[str]:
         """一条命令: 把单个环境变量写进 name 文件。"""
@@ -72,7 +73,7 @@ class TestBasicExecution(RunnerTestCase):
             "first": {"run": [echo_write("first.txt", "one")]},
             "second": {"run": [echo_write("second.txt", "two")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertEqual(_common.read(self.workdir / "first.txt"), "one")
         self.assertEqual(_common.read(self.workdir / "second.txt"), "two")
@@ -81,7 +82,7 @@ class TestBasicExecution(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"run": [echo_write("a.txt", "A"), echo_write("b.txt", "B")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "a.txt").exists())
         self.assertTrue((self.workdir / "b.txt").exists())
 
@@ -91,7 +92,7 @@ class TestBasicExecution(RunnerTestCase):
             steps={"s": {"run": [["echo", 0, ">", "out.txt"]]}},
             data=["hello-devkit"],
         )
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "hello-devkit")
 
     def test_data_index_out_of_range(self):
@@ -100,7 +101,7 @@ class TestBasicExecution(RunnerTestCase):
             steps={"s": {"run": [["echo", 5, ">", "out.txt"]]}},
             data=["only-one"],
         )
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaisesRegex(RecipeError, "越界"):
             runner.run(path)
 
@@ -110,7 +111,7 @@ class TestBasicExecution(RunnerTestCase):
             steps={"s": {"run": [[0]]}},
             data=[""],
         )
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaisesRegex(RecipeError, "不能为空"):
             runner.run(path)
 
@@ -118,7 +119,7 @@ class TestBasicExecution(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "boom": {"errskip": "crash", "run": [exit_code_command(7)]},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaises(StepError) as ctx:
             runner.run(path)
         self.assertEqual(ctx.exception.returncode, 7)
@@ -127,7 +128,7 @@ class TestBasicExecution(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "boom": {"errskip": "crash", "run": [FAIL_CMD]},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaises(StepError) as ctx:
             runner.run(path)
         self.assertNotEqual(ctx.exception.returncode, 0)
@@ -188,7 +189,7 @@ class TestJobControl(RunnerTestCase):
                 "good": {"steps": {"ok": {"run": [echo_write("ok.txt", "1")]}}},
             }
         }
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         path = write_recipe(self.tmp, raw)
         with self.assertRaises(StepError):
             runner.run(path)
@@ -197,7 +198,7 @@ class TestJobControl(RunnerTestCase):
     def test_job_filter_selects_only_requested(self):
         raw = self._two_jobs()
         path = write_recipe(self.tmp, raw)
-        runner = make_runner(self.workdir, jobs=["second"])
+        runner = make_runner(self.root, jobs=["second"])
         runner.run(path)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "first.txt").exists())
@@ -220,7 +221,7 @@ class TestJobControl(RunnerTestCase):
     def test_missing_next_job_raises(self):
         raw = {"jobs": {"main": {"steps": {"s": {
             "run": [echo_write("x.txt")], "next": "ghost-job"}}}}}
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         path = write_recipe(self.tmp, raw)
         with self.assertRaisesRegex(RecipeError, "不存在"):
             runner.run(path)
@@ -232,7 +233,7 @@ class TestStepControl(RunnerTestCase):
             "s1": {"skip": True, "run": [echo_write("s1.txt")]},
             "s2": {"run": [echo_write("s2.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "s1.txt").exists())
         self.assertTrue((self.workdir / "s2.txt").exists())
@@ -243,7 +244,7 @@ class TestStepControl(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertTrue((self.workdir / "s1.txt").exists())
         self.assertFalse((self.workdir / "s2.txt").exists())
@@ -255,7 +256,7 @@ class TestStepControl(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "s1.txt").exists())  # 走到 s1 直接跳走
         self.assertFalse((self.workdir / "s2.txt").exists())
@@ -268,7 +269,7 @@ class TestStepControl(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s1.txt").exists())
         self.assertFalse((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -280,7 +281,7 @@ class TestStepControl(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertTrue(runner.failed)  # 被 errskip 处理的失败要体现在最终结果里
         self.assertFalse((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -292,7 +293,7 @@ class TestStepControl(RunnerTestCase):
             "s3": {"run": [echo_write("s3.txt")]},
         })
         with self.assertRaises(StepError):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
         self.assertFalse((self.workdir / "s3.txt").exists())
 
     def test_errskip_proceed_continues_next_step(self):
@@ -300,7 +301,7 @@ class TestStepControl(RunnerTestCase):
             "boom": {"errskip": "proceed", "run": [FAIL_CMD]},
             "after": {"run": [echo_write("after.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertTrue(runner.failed)
         self.assertTrue((self.workdir / "after.txt").exists())
 
@@ -353,7 +354,7 @@ class TestStepControl(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"jump": "ghost", "run": [echo_write("x.txt")]},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaisesRegex(RecipeError, "不存在"):
             runner.run(path)
 
@@ -362,7 +363,7 @@ class TestStepControl(RunnerTestCase):
             "s": {"errskip": "proceed", "trigger": {"error": {"jump": "ghost"}},
                   "run": [FAIL_CMD]},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaisesRegex(RecipeError, "不存在"):
             runner.run(path)
 
@@ -377,7 +378,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s1.txt").exists())
         self.assertFalse((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -389,7 +390,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertFalse((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
 
@@ -400,7 +401,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertFalse((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
 
@@ -411,7 +412,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"next": None, "run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s2.txt").exists())
         self.assertFalse((self.workdir / "s3.txt").exists())
 
@@ -423,7 +424,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
         })
         with self.assertRaises(ExpressionError):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
         self.assertFalse((self.workdir / "s2.txt").exists())
 
     def test_switch_params_selector(self):
@@ -435,7 +436,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s3": {"next": None},
             "s4": {"run": [echo_write("s4.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s4.txt").exists())
 
     def test_switch_case_invoke(self):
@@ -446,7 +447,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s1.txt").exists())
         self.assertTrue((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -457,7 +458,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s1.txt").exists())
         self.assertTrue((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -470,7 +471,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
                    "run": [["echo", {"params": "var"}, ">", "param.txt"]]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertEqual(_common.read(self.workdir / "param.txt"), "hello")
         self.assertTrue((self.workdir / "s3.txt").exists())
 
@@ -480,7 +481,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [["echo", {"params": "var"}, ">", "param.txt"]]},
         })
         with self.assertRaisesRegex(RecipeError, "不存在参数"):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
 
     def test_trigger_success_invoke(self):
         path = simple_recipe(self.tmp, steps={
@@ -489,7 +490,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
 
@@ -500,7 +501,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "s2": {"run": [echo_write("s2.txt")]},
             "s3": {"run": [echo_write("s3.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertTrue(runner.failed)
         self.assertTrue((self.workdir / "s2.txt").exists())
         self.assertTrue((self.workdir / "s3.txt").exists())
@@ -509,7 +510,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
         path = simple_recipe(self.tmp, data=["hello"], steps={
             "s": {"run": [["echo", {"data": 0}, ">", "data.txt"]]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertEqual(_common.read(self.workdir / "data.txt"), "hello")
 
     def test_forward_back_returns_after_execution(self):
@@ -525,7 +526,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "d": {"run": [echo_write("go.txt")]},
             "done": {"run": [echo_write("done.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "c.txt").exists())
         self.assertTrue((self.workdir / "go.txt").exists())
         self.assertTrue((self.workdir / "done.txt").exists())
@@ -543,7 +544,7 @@ class TestSwitchTriggerInvoke(RunnerTestCase):
             "d": {"run": [echo_write("d.txt")]},
             "done": {"run": [echo_write("done.txt")]},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "go.txt").exists())
         self.assertFalse((self.workdir / "d.txt").exists())
         self.assertTrue((self.workdir / "done.txt").exists())
@@ -559,10 +560,10 @@ class TestCall(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"call": {"child.json": {"var": "hello-arg"}}},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
-        # 无 clone 的被调用配方与父配方共用工作区
-        self.assertEqual(_common.read(self.workdir / "child.txt"), "hello-arg")
+        # 每个配方都有自己的工作目录
+        self.assertEqual(_common.read(self.root / "child" / "child.txt"), "hello-arg")
 
     def test_call_params_inherited_by_deeper_call(self):
         write_recipe(self.tmp, {
@@ -576,8 +577,8 @@ class TestCall(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"call": {"mid.json": {"var": "through"}}},
         })
-        run_recipe(path, self.workdir)
-        self.assertEqual(_common.read(self.workdir / "deep.txt"), "through")
+        run_recipe(path, self.root)
+        self.assertEqual(_common.read(self.root / "deep" / "deep.txt"), "through")
 
     def test_call_missing_global_raises(self):
         write_recipe(self.tmp, {
@@ -586,7 +587,7 @@ class TestCall(RunnerTestCase):
         }, "child.json")
         path = simple_recipe(self.tmp, steps={"s": {"call": {"child.json": {}}}})
         with self.assertRaisesRegex(RecipeError, "不存在参数"):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
 
     def test_call_directory_finds_recipe_json(self):
         sub = self.tmp / "sub"
@@ -595,14 +596,16 @@ class TestCall(RunnerTestCase):
                 "run": [["echo", "from-dir", ">", "dirchild.txt"]]}}}},
         }, "recipe.json")
         path = simple_recipe(self.tmp, steps={"s": {"call": {"sub": {}}}})
-        run_recipe(path, self.workdir)
-        self.assertEqual(_common.read(self.workdir / "dirchild.txt"), "from-dir")
+        run_recipe(path, self.root)
+        self.assertEqual(
+            _common.read(self.root / "sub" / "recipe" / "dirchild.txt"), "from-dir"
+        )
 
     def test_call_cycle_detected(self):
         path = write_recipe(self.tmp, {
             "jobs": {"main": {"steps": {"s": {"call": {"recipe.json": {}}}}}},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaisesRegex(RecipeError, "循环"):
             runner.run(path)
 
@@ -615,10 +618,10 @@ class TestCall(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"call": {"kid.json": {}}},
         })
-        runner = run_recipe(path, self.workdir, dry_run=True)
+        runner = run_recipe(path, self.root, dry_run=True)
         self.assertFalse(runner.failed)
-        # 有 clone 的子配方: 工作区下用配方名开了独立子目录
-        kid_dir = self.workdir / "kid"
+        # 有 clone 的子配方: 在自己的工作目录下开 workspace 子目录
+        kid_dir = self.root / "kid"
         self.assertTrue(kid_dir.exists())
         # dry-run 下没有真的克隆，父配方也没有 clone
         self.assertFalse((kid_dir / "workspace").exists())
@@ -632,7 +635,7 @@ class TestLinkup(RunnerTestCase):
             "slow": {"linkup": ["fast"], "run": [slow_write("slow.txt", 1)]},
             "fast": {"skip": True, "run": [echo_write("fast.txt", "f")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertTrue((self.workdir / "slow.txt").exists())
         self.assertTrue((self.workdir / "fast.txt").exists())
@@ -643,7 +646,7 @@ class TestLinkup(RunnerTestCase):
             "slow": {"skip": True, "run": [slow_write("slow.txt", 1)]},
             "after": {"run": [echo_write("after.txt")]},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertTrue(runner.failed)  # 失败被 proceed 处理 -> 最终非 0
         self.assertTrue((self.workdir / "slow.txt").exists())  # 联动步骤跑完了
         self.assertTrue((self.workdir / "after.txt").exists())  # 作业继续
@@ -655,7 +658,7 @@ class TestLinkup(RunnerTestCase):
             "interactive": {"linkup": ["other"], "run": [reader]},
             "other": {"skip": True, "run": [slow_write("other.txt", 2)]},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         with self.assertRaises(InteractiveInputError):
             runner.run(path)
 
@@ -750,7 +753,7 @@ class TestDryRun(RunnerTestCase):
         path = simple_recipe(self.tmp, steps={
             "s": {"run": [echo_write("x.txt")]},
         })
-        runner = run_recipe(path, self.workdir, dry_run=True)
+        runner = run_recipe(path, self.root, dry_run=True)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "x.txt").exists())
 
@@ -760,7 +763,7 @@ class TestDryRun(RunnerTestCase):
             "download": ["https://example.invalid/tool.zip"],
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("x.txt")]}}}},
         })
-        runner = run_recipe(path, self.workdir, dry_run=True)
+        runner = run_recipe(path, self.root, dry_run=True)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "workspace").exists())
         self.assertFalse((self.workdir / "tool.zip").exists())
@@ -779,7 +782,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "unzip": ["assets.zip"],
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
-        runner = run_recipe(path, self.workdir)
+        runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertFalse((self.workdir / "remote.zip").exists())  # 系统过滤掉，没触网
         # 缺省 extract=false: 解压到与压缩包同名的子目录
@@ -796,7 +799,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "unzip": [{"file": "assets.zip", "extract": True}],
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
-        run_recipe(path, self.workdir)
+        run_recipe(path, self.root)
         self.assertTrue((self.workdir / "flat.txt").exists())
 
     def test_unpack_downloads_then_extracts(self):
@@ -817,7 +820,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
         with mock.patch("devkit.unpack.download_one", side_effect=fake_download):
-            runner = run_recipe(path, self.workdir)
+            runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         dl = self.workdir
         self.assertTrue((dl / ".dkcache" / "bundle.zip").exists())  # 缓存
@@ -841,7 +844,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
         with mock.patch("devkit.unpack.download_one", side_effect=fake_download):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
         dl = self.workdir
         self.assertTrue((dl / "bundle" / "inner.txt").exists())
 
@@ -860,7 +863,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
         with mock.patch("devkit.runner.download_one", side_effect=fake_download):
-            runner = run_recipe(path, self.workdir)
+            runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertTrue((self.tmp / "payload.bin").exists())
         self.assertFalse((self.workdir / "payload.bin").exists())
@@ -883,7 +886,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
         with mock.patch("devkit.unpack.download_one", side_effect=fake_download):
-            runner = run_recipe(path, self.workdir)
+            runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertTrue((self.tmp / ".dkcache" / "bundle.zip").exists())
         self.assertTrue((self.tmp / "inner.txt").exists())
@@ -908,7 +911,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("done.txt")]}}}},
         })
         with mock.patch("devkit.unpack.download_one", side_effect=fake_download):
-            run_recipe(path, self.workdir)
+            run_recipe(path, self.root)
         self.assertTrue((self.tmp / "bundle" / "inner.txt").exists())
 
     def test_fetch_and_pull_support_expression_features(self):
@@ -936,7 +939,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
         })
         with mock.patch("devkit.runner.download_one", side_effect=fake_dl), \
                 mock.patch("devkit.unpack.download_one", side_effect=fake_dl):
-            runner = run_recipe(path, self.workdir)
+            runner = run_recipe(path, self.root)
         self.assertFalse(runner.failed)
         self.assertTrue((self.tmp / "f.bin").exists())
         self.assertTrue((self.tmp / ".dkcache" / "bundle.zip").exists())
@@ -945,7 +948,7 @@ class TestDownloadUnzipInRecipe(RunnerTestCase):
 
 class TestSpawnInternals(RunnerTestCase):
     def test_string_command_uses_shell(self):
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         recipe_obj, step_obj = dummy()
         with mock.patch("devkit.runner.subprocess.run") as run_mock:
             run_mock.return_value = SimpleNamespace(returncode=0)
@@ -957,7 +960,7 @@ class TestSpawnInternals(RunnerTestCase):
         self.assertTrue(kwargs["shell"])  # run 里的命令一律走 shell
 
     def test_list_command_does_not_use_shell(self):
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         recipe_obj, step_obj = dummy()
         with mock.patch("devkit.runner.subprocess.run") as run_mock:
             run_mock.return_value = SimpleNamespace(returncode=0)
@@ -967,7 +970,7 @@ class TestSpawnInternals(RunnerTestCase):
         self.assertFalse(kwargs["shell"])
 
     def test_spawn_failure_raises_step_error(self):
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         recipe_obj, step_obj = dummy()
         with mock.patch("devkit.runner.subprocess.run",
                         side_effect=OSError("no such file")):
@@ -995,7 +998,7 @@ class TestEnvExecution(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {
                 "run": [self._dump_env("out.txt", "DK_GLOBAL")]}}}},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "g-value")
 
     def test_step_env_overrides_job_and_global(self):
@@ -1009,7 +1012,7 @@ class TestEnvExecution(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "step")
 
     def test_job_env_overrides_global(self):
@@ -1020,7 +1023,7 @@ class TestEnvExecution(RunnerTestCase):
                 "steps": {"s": {"run": [self._dump_env("out.txt", "DK_X")]}},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "job")
 
     def test_job_area_ignores_global_env(self):
@@ -1034,7 +1037,7 @@ class TestEnvExecution(RunnerTestCase):
                 ]}},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "x.txt"), "")
         self.assertEqual(_common.read(self.workdir / "y.txt"), "area")
 
@@ -1046,7 +1049,7 @@ class TestEnvExecution(RunnerTestCase):
                 "run": [self._dump_env("out.txt", sentinel)]}}}},
         }
         with mock.patch.dict(os.environ, {sentinel: "kept"}, clear=False):
-            run_recipe(write_recipe(self.tmp, raw), self.workdir)
+            run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "kept")
 
     def test_child_recipe_inherits_parent_step_env(self):
@@ -1061,8 +1064,8 @@ class TestEnvExecution(RunnerTestCase):
             "jobs": {"main": {"steps": {"parent": {
                 "call": {"child.json": {}}}}}},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
-        self.assertEqual(_common.read(self.workdir / "child.txt"), "inherited")
+        run_recipe(write_recipe(self.tmp, raw), self.root)
+        self.assertEqual(_common.read(self.root / "child" / "child.txt"), "inherited")
 
     def test_child_global_area_rejects_inherited_env(self):
         write_recipe(
@@ -1079,9 +1082,9 @@ class TestEnvExecution(RunnerTestCase):
             "jobs": {"main": {"steps": {"parent": {
                 "call": {"child.json": {}}}}}},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
-        self.assertEqual(_common.read(self.workdir / "inherited.txt"), "")
-        self.assertEqual(_common.read(self.workdir / "own.txt"), "own")
+        run_recipe(write_recipe(self.tmp, raw), self.root)
+        self.assertEqual(_common.read(self.root / "child" / "inherited.txt"), "")
+        self.assertEqual(_common.read(self.root / "child" / "own.txt"), "own")
 
     def test_step_area_ignores_job_area_in_subprocess(self):
         raw = {
@@ -1093,7 +1096,7 @@ class TestEnvExecution(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "step")
 
     def test_system_filtered_env_missing_in_subprocess(self):
@@ -1102,7 +1105,7 @@ class TestEnvExecution(RunnerTestCase):
             "jobs": {"main": {"steps": {"s": {
                 "run": [self._dump_env("out.txt", "DK_OTHER")]}}}},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertEqual(_common.read(self.workdir / "out.txt"), "")
 
 
@@ -1132,7 +1135,7 @@ class TestComplexEnv(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         env = self.read_vars("out.txt")
         self.assertEqual(env["DK_GLOBAL"], "g")
         self.assertEqual(env["DK_JOB"], "j")
@@ -1153,7 +1156,7 @@ class TestComplexEnv(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         env = self.read_vars("out.txt")
         self.assertEqual(env["DK_GLOBAL"], "")           # 作业 area 抹掉全局 env
         self.assertEqual(env["DK_AREA"], "step-patch")   # 下层 env 修改继承下来的 area
@@ -1170,7 +1173,7 @@ class TestComplexEnv(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         env = self.read_vars("out.txt")
         self.assertEqual(env["DK_AREA"], "step-area")
         for key in ("DK_GLOBAL", "DK_JOB", "DK_KEEP", "DK_STEP", "DK_OVERRIDE"):
@@ -1189,7 +1192,7 @@ class TestComplexEnv(RunnerTestCase):
                 }},
             }},
         }
-        run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        run_recipe(write_recipe(self.tmp, raw), self.root)
         env = self.read_vars("out.txt")
         self.assertEqual(env["DK_GLOBAL"], "g")
         self.assertEqual(env["DK_JOB"], "j")
@@ -1218,7 +1221,7 @@ class TestEnvUnderLinkup(RunnerTestCase):
                 },
             }}},
         }
-        runner = run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        runner = run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertFalse(runner.failed)
         init = self.read_vars(self.workdir / "init.txt")
         link = self.read_vars(self.workdir / "linked.txt")
@@ -1248,7 +1251,7 @@ class TestEnvUnderLinkup(RunnerTestCase):
                 },
             },
         }
-        runner = run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        runner = run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertFalse(runner.failed)
         a = self.read_vars(self.workdir / "a.txt")
         b = self.read_vars(self.workdir / "b.txt")
@@ -1279,9 +1282,9 @@ class TestEnvUnderLinkup(RunnerTestCase):
                 },
             }}},
         }
-        runner = run_recipe(write_recipe(self.tmp, raw), self.workdir)
+        runner = run_recipe(write_recipe(self.tmp, raw), self.root)
         self.assertFalse(runner.failed)
-        child = self.read_vars(self.workdir / "child.txt")
+        child = self.read_vars(self.root / "child" / "child.txt")
         self.assertEqual(child["DK_PARENT"], "from-initiator")
 
 

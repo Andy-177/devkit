@@ -33,16 +33,17 @@ class DevelopTestCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = Path(self._td.name)
         self.addCleanup(self._td.cleanup)
-        self.workdir = self.tmp / "work"
+        self.root = self.tmp / "work"
+        self.workdir = self.root / "recipe"
 
     def setup_shell(self, raw: dict) -> DevelopShell:
         path = write_recipe(self.tmp, raw)
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         prepare = getattr(runner, "prepare_develop", runner.prepare_devlop)
         recipe, cwd = prepare(path)
         develop_env = getattr(runner, "develop_env", runner.devlop_env)
         return DevelopShell(
-            runner, recipe, cwd, env=develop_env(recipe), workdir=runner.workdir
+            runner, recipe, cwd, env=develop_env(recipe), workdir=cwd
         )
 
 
@@ -129,7 +130,7 @@ class TestPrepare(DevelopTestCase):
             "unzip": ["assets.zip"],
             "jobs": {"main": {"steps": {"s": {"run": [echo_write("job.txt")]}}}},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         prepare = getattr(runner, "prepare_develop", runner.prepare_devlop)
         recipe, cwd = prepare(path)
 
@@ -149,7 +150,7 @@ class TestPrepare(DevelopTestCase):
                 }},
             }},
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         prepare = getattr(runner, "prepare_develop", runner.prepare_devlop)
         develop_env = getattr(runner, "develop_env", runner.devlop_env)
         recipe, _ = prepare(path)
@@ -160,7 +161,7 @@ class TestPrepare(DevelopTestCase):
             "env": [{"key": "A", "value": "1"}],
             "area": [{"key": "B", "value": "2"}],
         })
-        runner = make_runner(self.workdir)
+        runner = make_runner(self.root)
         prepare = getattr(runner, "prepare_develop", runner.prepare_devlop)
         develop_env = getattr(runner, "develop_env", runner.devlop_env)
         recipe, _ = prepare(path)

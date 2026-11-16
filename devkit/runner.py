@@ -2,17 +2,16 @@
 
 工作目录约定:
 
-* ``--workdir``（默认 ``./.devkit``）是配方的工作区，``run`` 里的指令在这里
-  执行。``download``、``unzip``、``unpack`` 默认都落到这个工作区；
+* ``--workdir``（默认 ``./.devkit``）是工作区根目录；每个配方都有自己的工作目录
+  ``<workdir>/<配方相对顶层配方目录的路径>``（``build.json`` -> ``.devkit/build``，
+  ``sub/child.json`` -> ``.devkit/sub/child``），``run`` 里的指令在这里执行，
+  ``download``、``unzip``、``unpack`` 也都落到这里；
 * ``fetch`` 与 ``download`` 行为一致，但下载到配方所在目录；
 * ``pull`` 与 ``unpack`` 行为一致，但 ``.dkcache`` 与解压结果都在配方所在目录，
   且 ``extract`` 默认值为 ``true``；
-* 顶层配方若自带 clone，克隆结果落在工作区下的 ``workspace`` 子目录；
-  被 ``call`` 的配方若自带 clone，则在父工作区下用配方文件名（去掉扩展名）
-  开一个子目录，克隆结果落在该子目录的 ``workspace`` 里，避免互相覆盖；没有
-  clone 的被调用配方与父配方共用工作区；
-* zip 文件按"配方目录 -> 克隆的 workspace 子目录 -> 工作区"的顺序查找；
-* ``unpack`` 的 zip 先下载到 ``<工作区>/.dkcache`` 缓存，再解压释放到工作区。
+* 配方若自带 clone，克隆结果落在自己的工作目录下的 ``workspace`` 子目录；
+* zip 文件按"配方目录 -> 克隆的 workspace 子目录 -> 配方工作目录"的顺序查找；
+* ``unpack`` 的 zip 先下载到 ``<配方工作目录>/.dkcache`` 缓存，再解压释放到配方工作目录。
 
 执行顺序与步骤控制:
 
@@ -91,9 +90,9 @@ from devkit.system import detect_system
 from devkit.unpack import unpack_one
 from devkit.unzip import unzip_one
 
-#: 默认工作区（run 指令的执行目录，下载、解压也放这里）
+#: 默认工作区根目录；每个配方在其中拥有自己的子目录
 DEFAULT_WORKDIR = Path(".devkit")
-#: 默认下载目录（保留兼容名，实际等同于工作区）
+#: 默认下载目录（保留兼容名，实际等同于工作区根目录）
 DEFAULT_DOWNLOAD_DIR = Path(".devkit")
 
 #: 克隆结果落在工作区下的这个子目录里
@@ -137,8 +136,11 @@ class RecipeRunner:
         dry_run: bool = False,
         jobs: Sequence[str] | None = None,
     ) -> None:
-        self.workdir = Path(workdir).expanduser()
+        self.workdir = Path(workdir).expanduser().resolve()
+        #: 兼容旧属性；实际下载/解压目录按配方各自的工作目录计算
         self.download_dir = self.workdir
+        #: 顶层配方所在目录，用于计算各配方工作目录的相对路径
+        self._root_dir: Path | None = None
         self.system = system or detect_system()
         self.dry_run = dry_run
         self.job_filter = set(jobs) if jobs else None
@@ -151,17 +153,20 @@ class RecipeRunner:
 
     def run(self, recipe_path: Path | str) -> None:
         """执行一个配方（顶层调用）。"""
+        path = resolve_recipe_path(recipe_path).resolve()
+        self._root_dir = path.parent
         self._run_recipe(
-            resolve_recipe_path(recipe_path),
+            path,
             globals_={},
-            workdir=self.workdir,
             stack=(),
             top=True,
             env=None,
         )
 
     def _get_expr_ns(self, recipe: Recipe):
-        return get_builtin_namespace(recipe.path, self.system, self.workdir)
+        return get_builtin_namespace(
+            recipe.path, self.system, self._recipe_workdir(recipe)
+        )
 
     def _effective_expr(self, recipe: Recipe, job: Job | None = None, step: Step | None = None):
         return get_effective_expression(
@@ -287,16 +292,17 @@ class RecipeRunner:
 
         返回解析后的配方和工作区目录；终端本身由 ``devkit.develop`` 负责。
         """
-        path = resolve_recipe_path(recipe_path)
+        path = resolve_recipe_path(recipe_path).resolve()
+        self._root_dir = path.parent
         recipe = load_recipe(path)
         logger.info("== 配方: {}", recipe.path)
-        cwd = self._prepare(recipe, workdir=self.workdir, top=True)
+        cwd = self._prepare(recipe)
         if recipe.clone is not None:
             self._clone(recipe, cwd)
         self._run_fetches(recipe)
-        self._run_downloads(recipe)
+        self._run_downloads(recipe, cwd)
         self._run_unzips(recipe, cwd)
-        self._run_unpacks(recipe)
+        self._run_unpacks(recipe, cwd)
         self._run_pulls(recipe)
         return recipe, cwd
 
@@ -345,7 +351,6 @@ class RecipeRunner:
         path: Path,
         *,
         globals_: dict[str, Any] | None,
-        workdir: Path,
         stack: tuple[Path, ...],
         top: bool,
         env: dict[str, str] | None = None,
@@ -358,7 +363,7 @@ class RecipeRunner:
         recipe = load_recipe(path)
         logger.info("== 配方: {}", recipe.path)
 
-        cwd = self._prepare(recipe, workdir=workdir, top=top)
+        cwd = self._prepare(recipe)
         # data 只作为常量数据；call 参数通过单独的 globals_ 传递。
         data = list(recipe.data)
         data = self._eval_value(data, recipe, feature="data")
@@ -373,12 +378,31 @@ class RecipeRunner:
             env=env,
         )
 
-    def _prepare(self, recipe: Recipe, *, workdir: Path, top: bool) -> Path:
-        """计算并创建该配方的工作目录。"""
-        if top or recipe.clone is None:
-            cwd = workdir
+    def _recipe_workdir(self, recipe: Recipe) -> Path:
+        """计算配方自己的工作目录: ``<workdir>/<相对顶层配方目录的路径>``。
+
+        ``build.json`` -> ``<workdir>/build``；``sub/child.json`` ->
+        ``<workdir>/sub/child``。若配方不在顶层配方目录之下（例如 call 到兄弟
+        目录），退化为 ``<父目录名>/<文件名>``，避免绝对路径泄漏进工作区。
+        """
+        rel: Path
+        root = self._root_dir
+        if root is not None:
+            try:
+                rel = recipe.path.relative_to(root)
+            except ValueError:
+                rel = Path(recipe.path.parent.name) / recipe.path.stem
+            else:
+                rel = rel.with_suffix("")
+                if not rel.parts or any(part in {"", ".", ".."} for part in rel.parts):
+                    rel = Path(recipe.path.parent.name) / recipe.path.stem
         else:
-            cwd = workdir / recipe.path.stem
+            rel = Path(recipe.path.stem)
+        return self.workdir / rel
+
+    def _prepare(self, recipe: Recipe) -> Path:
+        """计算并创建该配方自己的工作目录。"""
+        cwd = self._recipe_workdir(recipe)
         cwd.mkdir(parents=True, exist_ok=True)
         return cwd
 
@@ -399,9 +423,9 @@ class RecipeRunner:
         if recipe.clone is not None:
             self._clone(recipe, cwd)
         self._run_fetches(recipe)
-        self._run_downloads(recipe)
+        self._run_downloads(recipe, cwd)
         self._run_unzips(recipe, cwd)
-        self._run_unpacks(recipe)
+        self._run_unpacks(recipe, cwd)
         self._run_pulls(recipe)
         self._run_jobs(
             recipe, data=data, globals_=globals_, cwd=cwd, stack=stack, top=top, env=env
@@ -460,21 +484,21 @@ class RecipeRunner:
         for spec in specs:
             download_one(spec, recipe.dir, self.system, dry_run=self.dry_run)
 
-    def _run_downloads(self, recipe: Recipe) -> None:
+    def _run_downloads(self, recipe: Recipe, cwd: Path) -> None:
         specs = self._eval_specs(recipe.downloads, recipe, "download", "url")
         for spec in specs:
-            download_one(spec, self.download_dir, self.system, dry_run=self.dry_run)
+            download_one(spec, cwd, self.system, dry_run=self.dry_run)
 
     def _run_unzips(self, recipe: Recipe, cwd: Path) -> None:
         specs = self._eval_specs(recipe.unzips, recipe, "unzip", "file")
-        bases = (recipe.dir, cwd / _CLONE_SUBDIR, cwd, self.download_dir)
+        bases = (recipe.dir, cwd / _CLONE_SUBDIR, cwd)
         for spec in specs:
-            unzip_one(spec, bases, self.download_dir, self.system, dry_run=self.dry_run)
+            unzip_one(spec, bases, cwd, self.system, dry_run=self.dry_run)
 
-    def _run_unpacks(self, recipe: Recipe) -> None:
+    def _run_unpacks(self, recipe: Recipe, cwd: Path) -> None:
         specs = self._eval_specs(recipe.unpacks, recipe, "unpack", "url")
         for spec in specs:
-            unpack_one(spec, self.download_dir, self.system, dry_run=self.dry_run)
+            unpack_one(spec, cwd, self.system, dry_run=self.dry_run)
 
     def _run_pulls(self, recipe: Recipe) -> None:
         specs = self._eval_specs(recipe.pulls, recipe, "pull", "url")
@@ -1297,7 +1321,6 @@ class RecipeRunner:
             self._run_recipe(
                 target,
                 globals_=call_params,
-                workdir=cwd,
                 stack=stack + (recipe.path,),
                 top=False,
                 env=step_env,

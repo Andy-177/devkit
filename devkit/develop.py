@@ -251,7 +251,7 @@ def run_develop(runner: RecipeRunner, recipe_path: Path | str) -> int:
         recipe,
         cwd,
         env=env,
-        workdir=runner.workdir,
+        workdir=cwd,
     )
     shell.run()
     return 0
