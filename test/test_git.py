@@ -112,19 +112,19 @@ class TestEnsureClone(unittest.TestCase):
         result = ensure_clone(Clone(repo=str(origin)), target)
         self.assertTrue((result / ".git").exists())
 
-    def test_recursive_clones_submodules(self):
+    def test_submodule_clones_submodules(self):
         sub_tmp = self.tmp / "subsrc"
         sub_tmp.mkdir()
         sub_origin = make_origin(sub_tmp)
         super_origin = make_superproject(self.tmp, sub_origin)
         target = self.tmp / "work" / "super"
-        ensure_clone(Clone(repo=str(super_origin), recursive=True), target)
+        ensure_clone(Clone(repo=str(super_origin), submodule=True), target)
         self.assertEqual(
             (target / "sub" / "hello.txt").read_text(encoding="utf-8"),
             "hello from origin",
         )
 
-    def test_non_recursive_leaves_submodules_absent(self):
+    def test_non_submodule_leaves_submodules_absent(self):
         sub_tmp = self.tmp / "subsrc"
         sub_tmp.mkdir()
         sub_origin = make_origin(sub_tmp)

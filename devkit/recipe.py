@@ -8,7 +8,7 @@
         "branch": "main",                            # 缺省/null/"" -> 默认分支
         "depth": 1,                                  # 0/null -> 完整历史，>0 -> 浅克隆深度
         "commit": null,                              # 可选，克隆后检出该提交
-        "recursive": false                           # true -> 等价于 git clone --recursive
+        "submodule": false                           # true -> 等价于 git clone --recursive
       },
       "download": [
         "https://example.com/tool.zip",                    # 总是下载
@@ -277,7 +277,7 @@ DEFAULT_STEP_ERRSKIP = STEP_ERR_STOP
 DEFAULT_JOB_ERRSKIP = JOB_ERR_PROCEED
 
 _KNOWN_TOP_KEYS = {"clone", "fetch", "download", "unzip", "unpack", "pull", "env", "area", "data", "jobs", "expression"}
-_KNOWN_CLONE_KEYS = {"repo", "branch", "depth", "commit", "recursive"}
+_KNOWN_CLONE_KEYS = {"repo", "branch", "depth", "commit", "submodule"}
 _KNOWN_JOB_KEYS = {"system", "env", "area", "steps", "skip", "linkup", "errskip", "expression"}
 _KNOWN_STEP_KEYS = {
     "run",
@@ -317,7 +317,7 @@ class Clone:
     branch: str | None = None
     depth: int | None = None
     commit: str | None = None
-    recursive: bool = False
+    submodule: bool = False
 
 
 @dataclass(frozen=True)
@@ -578,7 +578,7 @@ def _parse_clone(raw: Any, where: str) -> Clone | None:
         raise RecipeError(f"{where}.repo 必填且不能为空")
     branch = _optional_str(raw.get("branch"), f"{where}.branch")
     commit = _optional_str(raw.get("commit"), f"{where}.commit")
-    recursive = _parse_bool(raw.get("recursive"), f"{where}.recursive")
+    submodule = _parse_bool(raw.get("submodule"), f"{where}.submodule")
     depth = raw.get("depth")
     if depth is not None:
         if not isinstance(depth, int) or isinstance(depth, bool):
@@ -591,7 +591,7 @@ def _parse_clone(raw: Any, where: str) -> Clone | None:
         branch=branch,
         depth=depth,
         commit=commit,
-        recursive=recursive,
+        submodule=submodule,
     )
 
 
